@@ -704,6 +704,410 @@ def evaluate_order(pkg: Dict[str, Any], order_id: str,
 
 
 # ---------------------------------------------------------------------------
+# Offcut reclaim / wash-room ledger
+# ---------------------------------------------------------------------------
+#
+# 约定：
+#   * 用途约束以“来源图样登记”为准，不看袋自己的标称（两袋泥看着一样）。
+#   * 回料只核来源相容/清洗程度/可烧容量，不因来源原图未到而阻断——未到的原图
+#     阻断的是“新制”，不是“已裁下的坯边回收”。
+#   * 只有一个清洗器：清洗程度是逐袋闸门；两种工艺对清洗的要求不同。
+
+def offcut_from_order(pkg: Dict[str, Any], order_id: str,
+                      base_dir: str | Path | None = None) -> Dict[str, Any]:
+    """实际坯余：从一张订单的实跑几何里，只取真正被裁掉的格子（缺口/非料/掏空）。
+
+    这些格子就是凸缘落点处裁下的坯边。产品本体另行列出，绝不回炉。
+    """
+    result = evaluate_order(pkg, order_id, base_dir=base_dir)
+    grid = result.get("geometry", {}).get("grid", {})
+    cols, rows = int(grid.get("cols", 0)), int(grid.get("rows", 0))
+    cell_mm = float(grid.get("cell_mm", 10))
+    offcuts: List[Dict[str, Any]] = []
+    for layer in result.get("geometry", {}).get("layers", []):
+        cut: set[Tuple[int, int]] = set()
+        for feature in layer.get("features", []):
+            if (feature.get("type") == "notch" or feature.get("material") is False
+                    or feature.get("cutout")):
+                cut |= rect_cells(feature.get("rect", [0, 0, 0, 0]))
+        cut = {(x, y) for (x, y) in cut if 0 <= x < cols and 0 <= y < rows}
+        if not cut:
+            continue
+        thickness = float(layer.get("thickness_mm") or 0)
+        volume = len(cut) * cell_mm ** 2 * thickness
+        offcuts.append({
+            "order_id": order_id,
+            "drawing_id": layer.get("drawing_id"),
+            "layer_id": layer.get("layer_id"),
+            "cells": sorted(cut),
+            "thickness_mm": thickness,
+            "volume_mm3": round(volume, 3),
+        })
+    return {
+        "order_id": order_id,
+        "status": result.get("status"),
+        "drawing_ids": sorted({o["drawing_id"] for o in offcuts}),
+        "offcut_mm3": round(sum(o["volume_mm3"] for o in offcuts), 3),
+        "product_usage_mm3": result.get("material_usage_mm3"),
+        "offcuts": offcuts,
+    }
+
+
+def _scope_of(pkg: Dict[str, Any], bag: Dict[str, Any]) -> Optional[str]:
+    """来源图样登记用途优先；袋自报只能在没有登记时兜底。"""
+    reclaim = pkg.get("materials", {}).get("reclaim", {})
+    registered = reclaim.get("source_drawings", {}).get(bag.get("from_drawing_id"), {})
+    return registered.get("usage_scope") or bag.get("usage_scope")
+
+
+def _reclaim_bag(pkg: Dict[str, Any], bag: Dict[str, Any],
+                 approved_bucket: Dict[str, Any], process: str) -> Dict[str, Any]:
+    """回料房独立核一袋来源相容、清洗程度和可烧容量。"""
+    reclaim = pkg.get("materials", {}).get("reclaim", {})
+    source_drawings = reclaim.get("source_drawings", {})
+    wash_levels = reclaim.get("wash_levels", {})
+    kiln = reclaim.get("kiln", {})
+    drawings = drawing_map(pkg)
+    capacity = float(kiln.get("batch_capacity_mm3", 0))
+
+    drawing_id = bag.get("from_drawing_id")
+    registered = source_drawings.get(drawing_id)
+    scope = _scope_of(pkg, bag)
+    drawing = drawings.get(drawing_id, {})
+
+    compat_reasons: List[str] = []
+    if not drawing_id:
+        compat_reasons.append("没有可追溯的来处图样")
+    elif registered is None:
+        compat_reasons.append(f"来源图样 {drawing_id} 未在回料房登记用途")
+    elif scope not in {"general", "replica_only"}:
+        compat_reasons.append(f"{drawing_id} 用途约束未知（{scope}）")
+    compat_ok = not compat_reasons
+    source_unreceived = bool(drawing_id and drawing and not drawing.get("received"))
+
+    wash_state = bag.get("wash_state")
+    wash = wash_levels.get(wash_state)
+    # 两种回料工艺对清洗的要求：
+    #  * wash_reclaim_blend：未清洗先入待处置位，复洗、小批验证后才投桶；
+    #  * kiln_intake_offset：开炉时核实际各袋并与用料一起冲减，只需“已除杂可用”，
+    #    unwashed 的“仅粗除杂未清洗”仍不足以进炉，故清洗闸门照旧——清洗器只有一台。
+    needs_wash = wash_state != "cleaned"
+    wash_ok = not needs_wash
+
+    volume = float(bag.get("volume_mm3", 0))
+    capacity_ok = 0 < volume <= capacity
+    must_keep = bool(compat_ok and wash_ok and capacity_ok)
+
+    reasons: List[str] = []
+    if not compat_ok:
+        reasons.extend(compat_reasons)
+    if not wash_ok:
+        reasons.append(f"清洗程度不足：{wash or wash_state}（需复洗后才能回用）")
+    if not capacity_ok:
+        reasons.append(f"可烧容量不足：本袋 {volume:g}mm³，炉容 {capacity:g}mm³"
+                       if volume > capacity else "本袋无有效体积")
+
+    continue_supply = bool(scope == "replica_only" and approved_bucket
+                           and approved_bucket.get("usage_scope") == "replica_only"
+                           and approved_bucket.get("approved"))
+    if not must_keep:
+        bucket_route = None
+    elif continue_supply:
+        bucket_route = approved_bucket.get("bucket_id")
+    elif scope == "general":
+        bucket_route = f"{kiln.get('id', 'KILN')}-GENERAL-BATCH"
+    else:
+        bucket_route = None
+    return {
+        "bag_id": bag.get("bag_id"),
+        "from_drawing_id": drawing_id,
+        "usage_scope": scope,
+        "source_ok": compat_ok,
+        "source_note": ("仅限复制品料（不得混通用泥）" if scope == "replica_only"
+                        else "可与通用泥混回" if scope == "general"
+                        else "; ".join(compat_reasons)),
+        "source_unreceived": source_unreceived,
+        "wash_state": wash_state,
+        "wash_ok": wash_ok,
+        "needs_wash": needs_wash,
+        "capacity_ok": capacity_ok,
+        "volume_mm3": volume,
+        "must_keep": must_keep,
+        "continue_supply_to": approved_bucket.get("bucket_id") if continue_supply else None,
+        "bucket_route": bucket_route,
+        "hold_reasons": reasons,
+    }
+
+
+def _apply_reclaim_overrides(pkg: Dict[str, Any],
+                             overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """把一次对照改动应用到包副本。
+
+    支持三种改动：
+      * drawing_id -> {usage_scope} 改来源图样登记用途（“换源图用途”真正的做法）；
+      * bag_id -> {usage_scope|wash_state|from_drawing_id} 只改该袋自身属性；
+      * {"*": {...}} 对全部袋/纯料桶生效（例如把清洗器整体关掉）。
+    """
+    overrides = overrides or {}
+    if not overrides:
+        return pkg
+    work = copy.deepcopy(pkg)
+    reclaim = work.setdefault("materials", {}).setdefault("reclaim", {})
+    for key, change in overrides.items():
+        if key != "*" and key in reclaim.get("source_drawings", {}):
+            reclaim["source_drawings"][key].update(
+                {k: v for k, v in change.items() if k == "usage_scope"})
+    global_over = overrides.get("*") or {}
+    for section in ("bags", "late_arrivals"):
+        for item in reclaim.get(section, []):
+            change = dict(global_over)
+            change.update(overrides.get(item.get("bag_id"), {}))
+            item.update({k: v for k, v in change.items()
+                         if k in ("from_drawing_id", "usage_scope", "wash_state", "volume_mm3")})
+    if isinstance(reclaim.get("approved_pure_bucket"), dict):
+        reclaim["approved_pure_bucket"].update(
+            {k: v for k, v in (overrides.get(reclaim["approved_pure_bucket"].get("bucket_id"), {}))
+             .items() if k in ("volume_mm3", "usage_scope")})
+    return work
+
+
+def _run_reclaim_on(pkg: Dict[str, Any], process: str) -> Dict[str, Any]:
+    reclaim = pkg.get("materials", {}).get("reclaim", {})
+    kiln = reclaim.get("kiln", {})
+    bucket = reclaim.get("approved_pure_bucket", {})
+    washer_ready = any(w.get("available") for w in kiln.get("washers", []))
+    bags = [_reclaim_bag(pkg, raw, bucket, process)
+            for raw in (list(reclaim.get("bags", [])) + list(reclaim.get("late_arrivals", [])))]
+
+    buckets = [b for b in bags if b["must_keep"]]
+    held = [b for b in bags if not b["must_keep"]]
+    capacity = float(kiln.get("batch_capacity_mm3", 0))
+    general_volume = sum(b["volume_mm3"] for b in buckets if b["usage_scope"] == "general")
+    pure_volume = sum(b["volume_mm3"] for b in buckets if b["usage_scope"] == "replica_only")
+    general_ok = general_volume <= capacity if general_volume else True
+    # 纯料桶续供预算 = 桶起始量 + 进桶袋（桶须续供，先到先得）。
+    pure_cap = float(bucket.get("volume_mm3", 0))
+    pure_ok = pure_volume <= pure_cap if pure_volume else True
+    if not general_ok:
+        held.extend(b for b in buckets if b["usage_scope"] == "general")
+        buckets = [b for b in buckets if b["usage_scope"] != "general"]
+        general_volume = 0.0
+    if not pure_ok:
+        held.extend(b for b in buckets if b["usage_scope"] == "replica_only")
+        buckets = [b for b in buckets if b["usage_scope"] != "replica_only"]
+        pure_volume = 0.0
+
+    if held and any(b["needs_wash"] for b in held):
+        washer_note = "待处置袋含未清洗料；仅一台清洗器，须逐袋复洗后才能再投桶"
+    elif not washer_ready:
+        washer_note = "清洗器不可用：任何回收都要等待"
+    elif process == "kiln_intake_offset":
+        washer_note = "开炉冲减：已清洗袋与现有用料一并核销；未清洗袋仍须复洗"
+    else:
+        washer_note = "清洗器可用；本次仅已清洗袋可入桶，原袋存放待小批验证"
+    produced = bool(buckets)
+    return {
+        "process": process,
+        "kiln": kiln.get("id"),
+        "washer_ready": washer_ready,
+        "washer_note": washer_note,
+        "bags": bags,
+        "bucket_verdicts": buckets,
+        "held_verdicts": held,
+        "blended_bucket": {
+            "produced": produced,
+            "general_volume_mm3": round(general_volume, 3),
+            "pure_volume_mm3": round(pure_volume, 3),
+            "within_kiln_capacity": general_ok,
+            "within_pure_bucket": pure_ok,
+            "next_kiln_volume_mm3": round(general_volume, 3),
+        },
+        "approved_pure_bucket": bucket,
+        "reclaimable_mm3": round(general_volume + pure_volume, 3),
+    }
+
+
+def run_reclaim(pkg: Dict[str, Any], base_dir: str | Path | None = None,
+                overrides: Optional[Dict[str, Any]] = None,
+                process: str = "wash_reclaim_blend") -> Dict[str, Any]:
+    """执行一次回料：逐袋核来源/清洗/容量，能烧的混成料桶供下一炉，其余入待处置位。
+
+    overrides 只作用于本次评测的包副本，绝不改动原包。
+    """
+    if process not in {"wash_reclaim_blend", "kiln_intake_offset"}:
+        raise ValueError("process must be 'wash_reclaim_blend' or 'kiln_intake_offset'")
+    return _run_reclaim_on(_apply_reclaim_overrides(pkg, overrides), process)
+
+
+def run_reclaim_scenarios(pkg: Dict[str, Any],
+                          base_dir: str | Path | None = None) -> Dict[str, Any]:
+    """题面要求的两次对照：换同一袋的来源用途；只改同一袋的清洗状态。
+
+    每次都与基线对照，报告是否真的产出料桶以及实际可再领量。
+    """
+    base = run_reclaim(pkg, base_dir=base_dir)
+    reclaim = pkg.get("materials", {}).get("reclaim", {})
+    replica_bag = next((b["bag_id"] for b in reclaim.get("bags", [])
+                        if _scope_of(pkg, b) == "replica_only"), "BAG-STANDALONE-01")
+    replica_drawing = next((b["from_drawing_id"] for b in reclaim.get("bags", [])
+                            if _scope_of(pkg, b) == "replica_only"), "D-STANDALONE-01")
+    safe_bag = next((b["bag_id"] for b in reclaim.get("bags", [])
+                     if _scope_of(pkg, b) == "general" and b.get("wash_state") == "cleaned"),
+                    "BAG-TOPNOTCH-LEGAL")
+
+    # 场景一：换源图用途——把独立图样的登记用途改成 general。
+    scope_swap = run_reclaim(pkg, base_dir=base_dir,
+                             overrides={replica_drawing: {"usage_scope": "general"}})
+    # 场景二：只改同一袋的清洗状态——合规通用袋改成未清洗。
+    wash_swap = run_reclaim(pkg, base_dir=base_dir,
+                            overrides={safe_bag: {"wash_state": "unwashed"}})
+
+    def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
+        vb = result["blended_bucket"]
+        return {
+            "produced": vb["produced"],
+            "next_kiln_volume_mm3": vb["next_kiln_volume_mm3"],
+            "reclaimable_mm3": result["reclaimable_mm3"],
+            "bucket_bags": [b["bag_id"] for b in result["bucket_verdicts"]],
+            "held_bags": [b["bag_id"] for b in result["held_verdicts"]],
+        }
+
+    return {
+        "base": _summary(base), "scope_swap": _summary(scope_swap),
+        "wash_swap": _summary(wash_swap),
+        "scope_change": {"drawing_id": replica_drawing, "bag_id": replica_bag,
+                         "usage_scope": "replica_only -> general"},
+        "wash_change": {"bag_id": safe_bag, "wash_state": "cleaned -> unwashed"},
+        "scope_produced": scope_swap["blended_bucket"]["produced"],
+        "wash_produced": wash_swap["blended_bucket"]["produced"],
+        "scope_reclaimable_mm3": scope_swap["reclaimable_mm3"],
+        "wash_reclaimable_mm3": wash_swap["reclaimable_mm3"],
+    }
+
+
+def run_reclaim_process_choice(pkg: Dict[str, Any],
+                               base_dir: str | Path | None = None) -> Dict[str, Any]:
+    """午前纯料桶必须续供、只有一个清洗器时的工艺判定。
+
+    两法都能为正常来件补料：
+      * wash_reclaim_blend：按明确来处原袋存放，清洗/小批验证后再投桶；
+      * kiln_intake_offset：开炉时核实际各袋，与现有用料一起冲减。
+    判定：哪袋必须留、迟来改版后的已有一桶能否再领。
+    """
+    strict = run_reclaim(pkg, base_dir=base_dir, process="wash_reclaim_blend")
+    offset = run_reclaim(pkg, base_dir=base_dir, process="kiln_intake_offset")
+    bucket = strict.get("approved_pure_bucket", {})
+    replica_clean = [b for b in strict["bags"] if b["usage_scope"] == "replica_only"
+                     and b["source_ok"] and not b["needs_wash"]]
+    late = [b for b in strict["bags"] if b.get("bag_id", "").startswith("BAG-LATE")]
+
+    bucket_supply_ok = bool(bucket.get("must_continue_supply")) and bool(replica_clean)
+    late_from_general = bool(late and late[0]["usage_scope"] == "general")
+    # 迟来改版袋：已有一桶 = 其来源（通用）已有的回料桶；若该袋已清洗则可再领。
+    late_reclaim_ok = bool(late and late[0]["must_keep"] and late_from_general)
+    if not late:
+        late_status = "无迟来袋"
+    elif late_reclaim_ok:
+        late_status = "迟来袋已清洗、通用桶在，可再领"
+    else:
+        late_status = "迟来袋未清洗（仅粗除杂），桶不能领，先入待处置位复洗"
+
+    # 哪袋须留：用途受限的复制品袋留在专用路线；未清洗袋留待处置位等唯一清洗器。
+    usage_restricted_bags = [b["bag_id"] for b in strict["bags"]
+                             if b["usage_scope"] == "replica_only" and b["source_ok"]]
+    wash_pending_bags = [b["bag_id"] for b in strict["bags"] if b["needs_wash"]]
+    must_hold = [b["bag_id"] for b in strict["bags"]
+                 if b["bag_id"] in usage_restricted_bags or b["bag_id"] in wash_pending_bags]
+    return {
+        "chosen_process": "wash_reclaim_blend",
+        "reason": "按明确来处原袋存放，待小批验证后再投桶；开炉冲减作对照。",
+        "approved_bucket": bucket,
+        "bucket_must_continue": bucket_supply_ok,
+        "bucket_suppliers": [b["bag_id"] for b in replica_clean],
+        "usage_restricted_bags": usage_restricted_bags,
+        "wash_pending_bags": wash_pending_bags,
+        "must_hold_bags": must_hold,
+        "must_hold_reasons": {b["bag_id"]: (b["hold_reasons"] or [b["source_note"]])
+                              for b in strict["bags"] if b["bag_id"] in must_hold},
+        "washers": [w.get("id") for w in pkg.get("materials", {}).get("reclaim", {})
+                    .get("kiln", {}).get("washers", []) if w.get("available")],
+        "wash_only_one_note": "仅一台清洗器：未清洗袋须排队复洗，不能与进桶动作同时进行。",
+        "late_bag": late[0]["bag_id"] if late else None,
+        "late_status": late_status,
+        "late_reclaimable": late_reclaim_ok,
+        "late_bucket": f"{pkg.get('materials', {}).get('reclaim', {}).get('kiln', {}).get('id', 'KILN')}-GENERAL-BATCH" if late_reclaim_ok else None,
+        "strict_reclaimable_mm3": strict["reclaimable_mm3"],
+        "offset_reclaimable_mm3": offset["reclaimable_mm3"],
+        "both_processes_supply": bool(strict["blended_bucket"]["produced"]
+                                       and offset["blended_bucket"]["produced"]),
+    }
+
+
+def reclaim_worktree_handoff(pkg: Dict[str, Any], order_id: str = "ORD-NORMAL",
+                             base_dir: str | Path | None = None) -> Dict[str, Any]:
+    """制坯端经工房签收链 + 下刀格位，把实际坯余与回料袋对接。
+
+    逐项报出：仍留在成品里的嵌块（不回炉）、本次能领回的余料、受用途约束的部分。
+    """
+    base_dir = Path(base_dir) if base_dir else ROOT / "examples"
+    result = evaluate_order(pkg, order_id, base_dir=base_dir)
+    receipts = {d["drawing_id"]: d for d in verify_package(pkg, base_dir)["drawings"]}
+    offcut = offcut_from_order(pkg, order_id, base_dir=base_dir)
+    reclaim = run_reclaim(pkg, base_dir=base_dir)
+
+    product_blocks: List[Dict[str, Any]] = []
+    for layer in result.get("geometry", {}).get("layers", []):
+        for feature in layer.get("features", []):
+            is_cut = (feature.get("type") == "notch" or feature.get("material") is False
+                      or feature.get("cutout"))
+            product_blocks.append({
+                "layer_id": layer.get("layer_id"),
+                "block_id": feature.get("id"),
+                "type": feature.get("type"),
+                "rect": feature.get("rect"),
+                "retained_in_product": not is_cut,
+            })
+
+    reclaimable: List[Dict[str, Any]] = []
+    usage_restricted: List[Dict[str, Any]] = []
+    wash_blocked: List[Dict[str, Any]] = []
+    for bag in reclaim["bags"]:
+        signed = bag["from_drawing_id"] in offcut["drawing_ids"]
+        receipt = receipts.get(bag["from_drawing_id"], {})
+        entry = {
+            "bag_id": bag["bag_id"],
+            "from_drawing_id": bag["from_drawing_id"],
+            "signature_receipt_ok": bool(receipt.get("original_ok")),
+            "signature_receipt": receipt,
+            "from_this_order": signed,
+            "usage_scope": bag["usage_scope"],
+            "volume_mm3": bag["volume_mm3"],
+        }
+        if bag["must_keep"] and bag["usage_scope"] == "general" and signed:
+            reclaimable.append(entry)
+        elif bag["usage_scope"] == "replica_only":
+            usage_restricted.append({**entry, "restriction": "独立图样专供复制品，不能混通用泥"})
+        else:
+            wash_blocked.append({**entry,
+                                 "restriction": "; ".join(bag["hold_reasons"]) or "本轮不可领回"})
+    return {
+        "order_id": order_id,
+        "order_status": result.get("status"),
+        "product_usage_mm3": offcut["product_usage_mm3"],
+        "product_blocks": product_blocks,
+        "actual_offcut_mm3": offcut["offcut_mm3"],
+        "actual_offcut_cells": offcut["offcuts"],
+        "reclaimable": reclaimable,
+        "reclaimable_mm3": round(sum(x["volume_mm3"] for x in reclaimable), 3),
+        "usage_restricted": usage_restricted,
+        "usage_restricted_mm3": round(sum(x["volume_mm3"] for x in usage_restricted), 3),
+        "wash_blocked": wash_blocked,
+        "wash_blocked_mm3": round(sum(x["volume_mm3"] for x in wash_blocked), 3),
+        "reclaim_ledger": reclaim,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Pre-kiln session choice
 # ---------------------------------------------------------------------------
 

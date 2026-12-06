@@ -357,6 +357,53 @@ def build_package() -> dict:
              "locked_outer_edge": True, "reworkable": False, "cuttable": False,
              "note": "锁定外缘已归档；新材料只能围绕/保护它，不能再切。"},
         ],
+        # 回料房: 两袋同一清洁度的泥，来源用途不同。独立图样专供复制品，不能混回通用泥。
+        "reclaim": {
+            "source_drawings": {
+                "D-TOP-LEGAL": {"usage_scope": "general", "origin": "普通单裁下的小边"},
+                "D-STANDALONE-01": {"usage_scope": "replica_only",
+                                     "origin": "独立图样专供复制品，仅限复制品料"},
+            },
+            "wash_levels": {
+                "cleaned": "已清洗并烘干，可直接回炉",
+                "unwashed": "仅粗除杂，未清洗，不得回用",
+            },
+            "kiln": {
+                "id": "KILN-NEXT-01",
+                "name": "下一炉回料炉",
+                "batch_capacity_mm3": 40000,
+                "blend_rule": "同炉料桶可混合，但每袋须先过来源相容与清洗闸门",
+                "washers": [{"id": "WASHER-01", "available": True}],
+            },
+            "bags": [
+                {"bag_id": "BAG-TOPNOTCH-LEGAL", "from_order_id": "ORD-NORMAL",
+                 "from_drawing_id": "D-TOP-LEGAL", "from_layer_id": "L-TOP",
+                 "source": "cut", "usage_scope": "general", "wash_state": "cleaned",
+                 "volume_mm3": 800, "thickness_mm": 4,
+                 "note": "普通单面层缺口裁下的小边，与通用泥同用途。"},
+                {"bag_id": "BAG-STANDALONE-01", "from_order_id": None,
+                 "from_drawing_id": "D-STANDALONE-01", "from_layer_id": "L-IND",
+                 "source": "delivered", "usage_scope": "replica_only", "wash_state": "cleaned",
+                 "volume_mm3": 800, "thickness_mm": 4,
+                 "note": "看着一样，但来自只许用在复制品的独立图样；不得混回通用泥。"},
+            ],
+            # 午前已获准、必须续供的纯料桶（不与通用泥混用途）。
+            "approved_pure_bucket": {
+                "bucket_id": "BUCKET-REPLICA-MORNING",
+                "usage_scope": "replica_only",
+                "volume_mm3": 5000,
+                "approved": True,
+                "must_continue_supply": True,
+                "note": "午前批准给复制品的纯料桶；须持续供料，不能混入通用泥。",
+            },
+            # 迟来原料改版：免洗? 不，用清洗程度闸门判定。
+            "late_arrivals": [
+                {"bag_id": "BAG-LATE-REV", "from_drawing_id": "D-TOP-LEGAL",
+                 "source": "cut", "usage_scope": "general", "wash_state": "unwashed",
+                 "volume_mm3": 800, "thickness_mm": 4,
+                 "note": "改版后迟到的同一袋泥，仅粗除杂、未清洗。"},
+            ],
+        },
     }
 
     orders = [

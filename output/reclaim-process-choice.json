@@ -1,0 +1,45 @@
+{
+  "chosen_process": "wash_reclaim_blend",
+  "reason": "按明确来处原袋存放，待小批验证后再投桶；开炉冲减作对照。",
+  "approved_bucket": {
+    "bucket_id": "BUCKET-REPLICA-MORNING",
+    "usage_scope": "replica_only",
+    "volume_mm3": 5000,
+    "approved": true,
+    "must_continue_supply": true,
+    "note": "午前批准给复制品的纯料桶；须持续供料，不能混入通用泥。"
+  },
+  "bucket_must_continue": true,
+  "bucket_suppliers": [
+    "BAG-STANDALONE-01"
+  ],
+  "usage_restricted_bags": [
+    "BAG-STANDALONE-01"
+  ],
+  "wash_pending_bags": [
+    "BAG-LATE-REV"
+  ],
+  "must_hold_bags": [
+    "BAG-STANDALONE-01",
+    "BAG-LATE-REV"
+  ],
+  "must_hold_reasons": {
+    "BAG-STANDALONE-01": [
+      "仅限复制品料（不得混通用泥）"
+    ],
+    "BAG-LATE-REV": [
+      "清洗程度不足：仅粗除杂，未清洗，不得回用（需复洗后才能回用）"
+    ]
+  },
+  "washers": [
+    "WASHER-01"
+  ],
+  "wash_only_one_note": "仅一台清洗器：未清洗袋须排队复洗，不能与进桶动作同时进行。",
+  "late_bag": "BAG-LATE-REV",
+  "late_status": "迟来袋未清洗（仅粗除杂），桶不能领，先入待处置位复洗",
+  "late_reclaimable": false,
+  "late_bucket": null,
+  "strict_reclaimable_mm3": 1600.0,
+  "offset_reclaimable_mm3": 1600.0,
+  "both_processes_supply": true
+}

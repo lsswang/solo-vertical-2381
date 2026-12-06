@@ -16,12 +16,17 @@ from clay_mold.core import (  # noqa: E402
     canonical_placement,
     load_json,
     material_desk,
+    offcut_from_order,
+    reclaim_worktree_handoff,
+    run_reclaim,
+    run_reclaim_process_choice,
+    run_reclaim_scenarios,
     run_session_plan,
     validate_intake,
     verify_package,
     evaluate_order,
 )
-from clay_mold.render import write_artifact  # noqa: E402
+from clay_mold.render import write_artifact, write_reclaim_artifact  # noqa: E402
 from clay_mold.cli import make_handler  # noqa: E402
 from http.server import ThreadingHTTPServer  # noqa: E402
 
@@ -160,6 +165,94 @@ class ClayMoldExerciseTests(unittest.TestCase):
         self.assertFalse(bad_receipt["accepted"])
         self.assertIn("INTAKE_TOOL_THICKNESS_INSUFFICIENT",
                       {c["code"] for c in bad_receipt["checks"] if c["severity"] == "error"})
+
+    def test_reclaim_offcut_lands_on_flange_and_excludes_product(self) -> None:
+        offcut = offcut_from_order(self.pkg, "ORD-NORMAL", base_dir=self.base_dir)
+        # The only true offcut is the two-cell notch the surface flange lands on.
+        self.assertEqual(offcut["drawing_ids"], ["D-TOP-LEGAL"])
+        cells = sorted(c for o in offcut["offcuts"] for c in o["cells"])
+        self.assertEqual(cells, [(2, 0), (3, 0)])
+        self.assertEqual(offcut["offcut_mm3"], 800.0)
+        # Product usage (56,800) is not the offcut; both must be reported separately.
+        self.assertEqual(offcut["product_usage_mm3"], 56800.0)
+
+    def test_reclaim_usage_scope_distinguishes_lookalike_bags(self) -> None:
+        result = run_reclaim(self.pkg, base_dir=self.base_dir)
+        verdict = {b["bag_id"]: b for b in result["bags"]}
+        # Two look-alike cleaned bags: general goes to the kiln batch; replica-only
+        # is held on the usage constraint and continues the morning pure bucket.
+        self.assertEqual(verdict["BAG-TOPNOTCH-LEGAL"]["bucket_route"],
+                         "KILN-NEXT-01-GENERAL-BATCH")
+        self.assertEqual(verdict["BAG-STANDALONE-01"]["usage_scope"], "replica_only")
+        self.assertEqual(verdict["BAG-STANDALONE-01"]["continue_supply_to"],
+                         "BUCKET-REPLICA-MORNING")
+        self.assertNotEqual(verdict["BAG-STANDALONE-01"]["bucket_route"],
+                            "KILN-NEXT-01-GENERAL-BATCH")
+        self.assertTrue(result["blended_bucket"]["produced"])
+
+    def test_reclaim_wash_state_alone_changes_reclaimable_volume(self) -> None:
+        scenarios = run_reclaim_scenarios(self.pkg, base_dir=self.base_dir)
+        # Changing only the wash state of one already-legal bag: the bucket may still
+        # form, but the actual re-claimable quantity drops because the bag is held.
+        self.assertTrue(scenarios["wash_produced"])
+        self.assertEqual(scenarios["base"]["reclaimable_mm3"], 1600.0)
+        self.assertEqual(scenarios["wash_reclaimable_mm3"], 800.0)
+        self.assertEqual(scenarios["wash_swap"]["next_kiln_volume_mm3"], 0.0)
+        held = scenarios["wash_swap"]["held_bags"]
+        self.assertIn("BAG-TOPNOTCH-LEGAL", held)
+
+    def test_reclaim_source_usage_swap_keeps_sensitive_bag_separate_or_releases(self) -> None:
+        scenarios = run_reclaim_scenarios(self.pkg, base_dir=self.base_dir)
+        # Re-registering the source drawing as general lets the bag into the general
+        # batch; total reclaimable is conserved but the next-kiln volume increases.
+        self.assertTrue(scenarios["scope_produced"])
+        self.assertEqual(scenarios["base"]["next_kiln_volume_mm3"], 800.0)
+        self.assertEqual(scenarios["scope_swap"]["next_kiln_volume_mm3"], 1600.0)
+        self.assertEqual(scenarios["scope_swap"]["reclaimable_mm3"], 1600.0)
+
+    def test_reclaim_unwashed_bag_goes_to_hold_pending_one_washer(self) -> None:
+        result = run_reclaim(self.pkg, base_dir=self.base_dir)
+        late = next(b for b in result["bags"] if b["bag_id"] == "BAG-LATE-REV")
+        self.assertFalse(late["must_keep"])
+        self.assertTrue(late["needs_wash"])
+        self.assertIn("清洗程度不足", ";".join(late["hold_reasons"]))
+        self.assertIn("BAG-LATE-REV", {b["bag_id"] for b in result["held_verdicts"]})
+
+    def test_reclaim_process_choice_keeps_morning_bucket_supplied_and_late_cannot_claim(self) -> None:
+        choice = run_reclaim_process_choice(self.pkg, base_dir=self.base_dir)
+        self.assertTrue(choice["bucket_must_continue"])
+        self.assertIn("BAG-STANDALONE-01", choice["bucket_suppliers"])
+        # Usage-restricted and wash-pending holds are reported separately.
+        self.assertEqual(choice["usage_restricted_bags"], ["BAG-STANDALONE-01"])
+        self.assertEqual(choice["wash_pending_bags"], ["BAG-LATE-REV"])
+        self.assertTrue(choice["both_processes_supply"])
+        # The late revised-source bag is unwashed, so its existing bucket cannot re-claim yet.
+        self.assertFalse(choice["late_reclaimable"])
+        self.assertIsNone(choice["late_bucket"])
+        self.assertIn("未清洗", choice["late_status"])
+
+    def test_worktree_handoff_reports_product_offcut_and_usage_restricted(self) -> None:
+        handoff = reclaim_worktree_handoff(self.pkg, "ORD-NORMAL", base_dir=self.base_dir)
+        self.assertEqual(handoff["actual_offcut_mm3"], 800.0)
+        self.assertEqual(handoff["reclaimable_mm3"], 800.0)
+        retained = {b["block_id"] for b in handoff["product_blocks"] if b["retained_in_product"]}
+        # The flange stays in the product; only the notch cells are cut away.
+        self.assertIn("BASE-FLANGE", retained)
+        self.assertNotIn("TOP-NOTCH", retained)
+        restricted = {b["bag_id"] for b in handoff["usage_restricted"]}
+        self.assertIn("BAG-STANDALONE-01", restricted)
+        # The unwashed late bag is a wash block, not a usage restriction.
+        self.assertIn("BAG-LATE-REV", {b["bag_id"] for b in handoff["wash_blocked"]})
+        self.assertNotIn("BAG-LATE-REV", restricted)
+        self.assertEqual({b["bag_id"] for b in handoff["reclaimable"]}, {"BAG-TOPNOTCH-LEGAL"})
+
+    def test_reclaim_artifact_renders(self) -> None:
+        result = run_reclaim(self.pkg, base_dir=self.base_dir)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = write_reclaim_artifact(result, tmp, "reclaim")
+            html = paths["html"].read_text(encoding="utf-8")
+            self.assertIn("回料", html)
+            self.assertIn("BAG-STANDALONE-01", html)
 
     def test_local_intake_http_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

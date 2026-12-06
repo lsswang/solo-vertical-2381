@@ -16,12 +16,17 @@ from .core import (
     dump_json,
     load_json,
     material_desk,
+    offcut_from_order,
+    reclaim_worktree_handoff,
+    run_reclaim,
+    run_reclaim_process_choice,
+    run_reclaim_scenarios,
     run_session_plan,
     validate_intake,
     verify_package,
     evaluate_order,
 )
-from .render import write_artifact
+from .render import write_artifact, write_reclaim_artifact
 
 DEFAULT_PACKAGE = ROOT / "examples" / "package.json"
 DEFAULT_OUTPUT = ROOT / "output"
@@ -158,6 +163,85 @@ def cmd_session(args: argparse.Namespace) -> int:
     return 0 if chosen["status"] == "ready" else 3
 
 
+def cmd_reclaim(args: argparse.Namespace) -> int:
+    package_path = Path(args.package)
+    pkg = load_json(package_path)
+    base_dir = package_path.parent
+    overrides: Dict[str, Any] = {}
+    if args.change_scope:
+        overrides[args.change_scope] = {"usage_scope": "general"}
+    if args.change_wash:
+        overrides[args.change_wash] = {"wash_state": "unwashed"}
+    result = run_reclaim(pkg, base_dir=base_dir, overrides=overrides, process=args.process)
+    outdir = Path(args.outdir) if args.outdir else DEFAULT_OUTPUT
+    outdir.mkdir(parents=True, exist_ok=True)
+    tag = args.basename or "reclaim"
+    report_path = dump_json(outdir / f"{tag}.report.json", result)
+    print(f"回料工艺 {result['process']}：料桶产出={result['blended_bucket']['produced']}；"
+          f"通用可烧量 {result['blended_bucket']['general_volume_mm3']}mm³，"
+          f"复制品纯料 {result['blended_bucket']['pure_volume_mm3']}mm³；"
+          f"可再领量 {result['reclaimable_mm3']}mm³")
+    for verdict in result["bags"]:
+        state = ("入桶 " + str(verdict["bucket_route"])) if verdict["must_keep"] else "待处置"
+        print(f"  - {verdict['bag_id']} [{verdict['usage_scope']}] {state}"
+              + ("；" + "; ".join(verdict["hold_reasons"]) if verdict["hold_reasons"] else ""))
+    print(f"报告: {report_path}")
+    if not args.no_artifact:
+        write_reclaim_artifact(result, outdir, tag)
+    return 0
+
+
+def cmd_reclaim_scenarios(args: argparse.Namespace) -> int:
+    package_path = Path(args.package)
+    pkg = load_json(package_path)
+    result = run_reclaim_scenarios(pkg, base_dir=package_path.parent)
+    outdir = Path(args.outdir) if args.outdir else DEFAULT_OUTPUT
+    outdir.mkdir(parents=True, exist_ok=True)
+    report_path = dump_json(outdir / "reclaim-scenarios.json", result)
+    print("两次对照（是否真的产出料桶 / 实际可再领量）：")
+    for label in ("base", "scope_swap", "wash_swap"):
+        item = result[label]
+        print(f"  - {label}: produced={item['produced']} "
+              f"next_kiln={item['next_kiln_volume_mm3']}mm³ reclaimable={item['reclaimable_mm3']}mm³ "
+              f"held={item['held_bags']}")
+    print(f"报告: {report_path}")
+    return 0
+
+
+def cmd_reclaim_choice(args: argparse.Namespace) -> int:
+    package_path = Path(args.package)
+    pkg = load_json(package_path)
+    result = run_reclaim_process_choice(pkg, base_dir=package_path.parent)
+    outdir = Path(args.outdir) if args.outdir else DEFAULT_OUTPUT
+    outdir.mkdir(parents=True, exist_ok=True)
+    report_path = dump_json(outdir / "reclaim-process-choice.json", result)
+    print(f"选定回料工艺: {result['chosen_process']}")
+    print(f"午前纯料桶须续供: {result['bucket_must_continue']}，供袋 {result['bucket_suppliers']}")
+    print(f"受用途约束须留: {result['usage_restricted_bags']}；待清洗须留: {result['wash_pending_bags']}")
+    print(f"迟来改版袋 {result['late_bag']}: {result['late_status']}")
+    print(f"两法均可为正常来件补料: {result['both_processes_supply']}")
+    print(f"报告: {report_path}")
+    return 0
+
+
+def cmd_handoff(args: argparse.Namespace) -> int:
+    package_path = Path(args.package)
+    pkg = load_json(package_path)
+    result = reclaim_worktree_handoff(pkg, args.order, base_dir=package_path.parent)
+    outdir = Path(args.outdir) if args.outdir else DEFAULT_OUTPUT
+    outdir.mkdir(parents=True, exist_ok=True)
+    tag = args.basename or f"handoff-{args.order.lower()}"
+    report_path = dump_json(outdir / f"{tag}.report.json", result)
+    print(f"订单 {result['order_id']} 状态 {result['order_status']}；"
+          f"实际坯余 {result['actual_offcut_mm3']}mm³，"
+          f"本次可领回 {result['reclaimable_mm3']}mm³，"
+          f"受用途约束 {result['usage_restricted_mm3']}mm³")
+    print("  仍在成品里的嵌块: " + ", ".join(
+        b["block_id"] for b in result["product_blocks"] if b["retained_in_product"]))
+    print(f"报告: {report_path}")
+    return 0
+
+
 def cmd_intake(args: argparse.Namespace) -> int:
     payload = load_json(args.input)
     receipt = validate_intake(payload)
@@ -279,6 +363,24 @@ def cmd_demo(args: argparse.Namespace) -> int:
                                     "只重做修订局部块，保留更换能力，不占用整坯时段"))
     print(f"[7/7] 备选 modular_inset：A={a_result['status']}，"
           f"增量耗料 {a_result['rework']['incremental_clay_mm3']} mm³")
+
+    # 回料房：实际坯余 → 回料袋 → 料桶 / 待处置位。
+    handoff = reclaim_worktree_handoff(pkg, "ORD-NORMAL", base_dir=pkg_dir)
+    dump_json(outdir / "handoff-ord-normal.json", handoff)
+    reclaim_base = handoff["reclaim_ledger"]
+    dump_json(outdir / "reclaim-report.json", reclaim_base)
+    _collect(artifacts, write_reclaim_artifact(reclaim_base, outdir, "reclaim-report",
+                                            "回料房 · 坯边回炉与料桶核定",
+                                            "两袋泥看着一样，但来源用途不同；逐袋过来源/清洗/容量闸门"))
+    scenarios = run_reclaim_scenarios(pkg, base_dir=pkg_dir)
+    dump_json(outdir / "reclaim-scenarios.json", scenarios)
+    choice = run_reclaim_process_choice(pkg, base_dir=pkg_dir)
+    dump_json(outdir / "reclaim-process-choice.json", choice)
+    print(f"[回料] ORD-NORMAL 坯余 {handoff['actual_offcut_mm3']}mm³，"
+          f"本次可领回 {handoff['reclaimable_mm3']}mm³；"
+          f"对照 base/scope/wash produced={scenarios['scope_produced']}/{scenarios['wash_produced']}，"
+          f"wash 可再领 {scenarios['wash_reclaimable_mm3']}mm³；"
+          f"迟来袋 {choice['late_bag']}: {choice['late_status']}")
 
     intake_path = ROOT / "examples" / "new-customer.json"
     if intake_path.exists():
@@ -432,6 +534,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_session.add_argument("--package", default=str(DEFAULT_PACKAGE))
     p_session.add_argument("--outdir")
     p_session.set_defaults(func=cmd_session)
+
+    p_reclaim = sub.add_parser("reclaim", help="回料房：逐袋核来源/清洗/容量，产出料桶或入待处置位")
+    p_reclaim.add_argument("--package", default=str(DEFAULT_PACKAGE))
+    p_reclaim.add_argument("--process", choices=["wash_reclaim_blend", "kiln_intake_offset"],
+                           default="wash_reclaim_blend", help="回料工艺")
+    p_reclaim.add_argument("--change-scope", help="换某来源图样用途为 general（对照）")
+    p_reclaim.add_argument("--change-wash", help="把某袋清洗状态改为 unwashed（对照）")
+    p_reclaim.add_argument("--outdir")
+    p_reclaim.add_argument("--basename")
+    p_reclaim.add_argument("--no-artifact", action="store_true")
+    p_reclaim.set_defaults(func=cmd_reclaim)
+
+    p_rs = sub.add_parser("reclaim-scenarios", help="两次对照：换源图用途 / 只改清洗状态")
+    p_rs.add_argument("--package", default=str(DEFAULT_PACKAGE))
+    p_rs.add_argument("--outdir")
+    p_rs.set_defaults(func=cmd_reclaim_scenarios)
+
+    p_rc = sub.add_parser("reclaim-choice", help="判定回料工艺：须留袋、迟来改版袋能否再领")
+    p_rc.add_argument("--package", default=str(DEFAULT_PACKAGE))
+    p_rc.add_argument("--outdir")
+    p_rc.set_defaults(func=cmd_reclaim_choice)
+
+    p_ho = sub.add_parser("handoff", help="制坯端签收链 + 下刀格位，对接实际坯余")
+    p_ho.add_argument("order", nargs="?", default="ORD-NORMAL")
+    p_ho.add_argument("--package", default=str(DEFAULT_PACKAGE))
+    p_ho.add_argument("--outdir")
+    p_ho.add_argument("--basename")
+    p_ho.set_defaults(func=cmd_handoff)
 
     p_intake = sub.add_parser("intake", help="录入并校验新客户层位置和工具")
     p_intake.add_argument("--input", required=True)

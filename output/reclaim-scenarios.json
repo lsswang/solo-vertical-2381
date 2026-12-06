@@ -1,0 +1,51 @@
+{
+  "base": {
+    "produced": true,
+    "next_kiln_volume_mm3": 800.0,
+    "reclaimable_mm3": 1600.0,
+    "bucket_bags": [
+      "BAG-TOPNOTCH-LEGAL",
+      "BAG-STANDALONE-01"
+    ],
+    "held_bags": [
+      "BAG-LATE-REV"
+    ]
+  },
+  "scope_swap": {
+    "produced": true,
+    "next_kiln_volume_mm3": 1600.0,
+    "reclaimable_mm3": 1600.0,
+    "bucket_bags": [
+      "BAG-TOPNOTCH-LEGAL",
+      "BAG-STANDALONE-01"
+    ],
+    "held_bags": [
+      "BAG-LATE-REV"
+    ]
+  },
+  "wash_swap": {
+    "produced": true,
+    "next_kiln_volume_mm3": 0,
+    "reclaimable_mm3": 800.0,
+    "bucket_bags": [
+      "BAG-STANDALONE-01"
+    ],
+    "held_bags": [
+      "BAG-TOPNOTCH-LEGAL",
+      "BAG-LATE-REV"
+    ]
+  },
+  "scope_change": {
+    "drawing_id": "D-STANDALONE-01",
+    "bag_id": "BAG-STANDALONE-01",
+    "usage_scope": "replica_only -> general"
+  },
+  "wash_change": {
+    "bag_id": "BAG-TOPNOTCH-LEGAL",
+    "wash_state": "cleaned -> unwashed"
+  },
+  "scope_produced": true,
+  "wash_produced": true,
+  "scope_reclaimable_mm3": 1600.0,
+  "wash_reclaimable_mm3": 800.0
+}

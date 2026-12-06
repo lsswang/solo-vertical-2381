@@ -1,0 +1,135 @@
+{
+  "process": "wash_reclaim_blend",
+  "kiln": "KILN-NEXT-01",
+  "washer_ready": true,
+  "washer_note": "待处置袋含未清洗料；仅一台清洗器，须逐袋复洗后才能再投桶",
+  "bags": [
+    {
+      "bag_id": "BAG-TOPNOTCH-LEGAL",
+      "from_drawing_id": "D-TOP-LEGAL",
+      "usage_scope": "general",
+      "source_ok": true,
+      "source_note": "可与通用泥混回",
+      "source_unreceived": false,
+      "wash_state": "cleaned",
+      "wash_ok": true,
+      "needs_wash": false,
+      "capacity_ok": true,
+      "volume_mm3": 800.0,
+      "must_keep": true,
+      "continue_supply_to": null,
+      "bucket_route": "KILN-NEXT-01-GENERAL-BATCH",
+      "hold_reasons": []
+    },
+    {
+      "bag_id": "BAG-STANDALONE-01",
+      "from_drawing_id": "D-STANDALONE-01",
+      "usage_scope": "replica_only",
+      "source_ok": true,
+      "source_note": "仅限复制品料（不得混通用泥）",
+      "source_unreceived": true,
+      "wash_state": "cleaned",
+      "wash_ok": true,
+      "needs_wash": false,
+      "capacity_ok": true,
+      "volume_mm3": 800.0,
+      "must_keep": true,
+      "continue_supply_to": "BUCKET-REPLICA-MORNING",
+      "bucket_route": "BUCKET-REPLICA-MORNING",
+      "hold_reasons": []
+    },
+    {
+      "bag_id": "BAG-LATE-REV",
+      "from_drawing_id": "D-TOP-LEGAL",
+      "usage_scope": "general",
+      "source_ok": true,
+      "source_note": "可与通用泥混回",
+      "source_unreceived": false,
+      "wash_state": "unwashed",
+      "wash_ok": false,
+      "needs_wash": true,
+      "capacity_ok": true,
+      "volume_mm3": 800.0,
+      "must_keep": false,
+      "continue_supply_to": null,
+      "bucket_route": null,
+      "hold_reasons": [
+        "清洗程度不足：仅粗除杂，未清洗，不得回用（需复洗后才能回用）"
+      ]
+    }
+  ],
+  "bucket_verdicts": [
+    {
+      "bag_id": "BAG-TOPNOTCH-LEGAL",
+      "from_drawing_id": "D-TOP-LEGAL",
+      "usage_scope": "general",
+      "source_ok": true,
+      "source_note": "可与通用泥混回",
+      "source_unreceived": false,
+      "wash_state": "cleaned",
+      "wash_ok": true,
+      "needs_wash": false,
+      "capacity_ok": true,
+      "volume_mm3": 800.0,
+      "must_keep": true,
+      "continue_supply_to": null,
+      "bucket_route": "KILN-NEXT-01-GENERAL-BATCH",
+      "hold_reasons": []
+    },
+    {
+      "bag_id": "BAG-STANDALONE-01",
+      "from_drawing_id": "D-STANDALONE-01",
+      "usage_scope": "replica_only",
+      "source_ok": true,
+      "source_note": "仅限复制品料（不得混通用泥）",
+      "source_unreceived": true,
+      "wash_state": "cleaned",
+      "wash_ok": true,
+      "needs_wash": false,
+      "capacity_ok": true,
+      "volume_mm3": 800.0,
+      "must_keep": true,
+      "continue_supply_to": "BUCKET-REPLICA-MORNING",
+      "bucket_route": "BUCKET-REPLICA-MORNING",
+      "hold_reasons": []
+    }
+  ],
+  "held_verdicts": [
+    {
+      "bag_id": "BAG-LATE-REV",
+      "from_drawing_id": "D-TOP-LEGAL",
+      "usage_scope": "general",
+      "source_ok": true,
+      "source_note": "可与通用泥混回",
+      "source_unreceived": false,
+      "wash_state": "unwashed",
+      "wash_ok": false,
+      "needs_wash": true,
+      "capacity_ok": true,
+      "volume_mm3": 800.0,
+      "must_keep": false,
+      "continue_supply_to": null,
+      "bucket_route": null,
+      "hold_reasons": [
+        "清洗程度不足：仅粗除杂，未清洗，不得回用（需复洗后才能回用）"
+      ]
+    }
+  ],
+  "blended_bucket": {
+    "produced": true,
+    "general_volume_mm3": 800.0,
+    "pure_volume_mm3": 800.0,
+    "within_kiln_capacity": true,
+    "within_pure_bucket": true,
+    "next_kiln_volume_mm3": 800.0
+  },
+  "approved_pure_bucket": {
+    "bucket_id": "BUCKET-REPLICA-MORNING",
+    "usage_scope": "replica_only",
+    "volume_mm3": 5000,
+    "approved": true,
+    "must_continue_supply": true,
+    "note": "午前批准给复制品的纯料桶；须持续供料，不能混入通用泥。"
+  },
+  "reclaimable_mm3": 1600.0
+}

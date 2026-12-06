@@ -269,6 +269,102 @@ def render_blank_html(plan: Dict[str, Any], title: str, subtitle: str = "") -> s
     )
 
 
+RECLAIM_HTML = Template("""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<style>$css
+.tbl { width:100%; border-collapse:collapse; font-size:13px; margin:6px 0 14px; }
+.tbl th,.tbl td { border-bottom:1px solid #eadfce; padding:6px 8px; text-align:left; }
+.tbl th { background:#fbf3e6; color:#7c4a21; }
+.yes { color:#166534; font-weight:700; } .no { color:#991b1b; font-weight:700; }
+.bag { padding:9px 11px; border-radius:9px; margin:7px 0; border:1px solid transparent; font-size:13px; }
+.bag.keep { background:#f0fdf4; border-color:#bbf7d0; }
+.bag.held { background:#fff1f2; border-color:#fecdd3; }
+</style>
+</head>
+<body>
+<header><h1>$title</h1><p>$subtitle</p></header>
+<main style="grid-template-columns:1fr">
+  <section class="card">
+    <h2>回料工艺：$process</h2>
+    <dl class="kv">
+      <dt>料桶产出</dt><dd><span class="badge $bucket_class">$bucket_text</span></dd>
+      <dt>通用可烧量</dt><dd>$general_mm3 mm³</dd>
+      <dt>复制品纯料</dt><dd>$pure_mm3 mm³</dd>
+      <dt>下一炉实际领用</dt><dd>$next_kiln mm³</dd>
+      <dt>可再领量</dt><dd>$reclaimable mm³</dd>
+      <dt>清洗器</dt><dd>$washer_note</dd>
+    </dl>
+  </section>
+  <section class="card" style="margin-top:16px">
+    <h2>逐袋来源 / 清洗 / 容量</h2>
+    $bags_html
+  </section>
+  <section class="card" style="margin-top:16px">
+    <h2>待处置位</h2>
+    $held_html
+  </section>
+</main>
+<footer>由 clay_mold 标准库引擎生成；回料闸门：来源相容 → 清洗程度 → 可烧容量。</footer>
+</body></html>
+""")
+
+
+def _reclaim_bags_html(bags: List[Dict[str, Any]]) -> str:
+    rows = ["<tr><th>袋</th><th>来源图样</th><th>用途</th><th>清洗</th><th>容量</th><th>去向</th></tr>"]
+    for bag in bags:
+        dest = ("入桶：" + str(bag.get("bucket_route"))) if bag.get("must_keep") else "待处置"
+        rows.append(
+            f"<tr><td>{_esc(bag.get('bag_id'))}</td><td>{_esc(bag.get('from_drawing_id'))}</td>"
+            f"<td>{_esc(bag.get('usage_scope'))}</td>"
+            f"<td>{'已清洗' if bag.get('wash_ok') else _esc(bag.get('wash_state'))}</td>"
+            f"<td>{'OK' if bag.get('capacity_ok') else '不足'}</td>"
+            f"<td>{_esc(dest)}</td></tr>"
+        )
+    return '<table class="tbl">' + "".join(rows) + "</table>"
+
+
+def _reclaim_held_html(bags: List[Dict[str, Any]]) -> str:
+    if not bags:
+        return '<p class="muted">无待处置袋。</p>'
+    items = []
+    for bag in bags:
+        reasons = "；".join(bag.get("hold_reasons", [])) or "本轮不可领回"
+        items.append(f'<div class="bag held"><strong>{_esc(bag.get("bag_id"))}</strong> '
+                     f'[{_esc(bag.get("usage_scope"))}] → {_esc(reasons)}</div>')
+    return "".join(items)
+
+
+def write_reclaim_artifact(result: Dict[str, Any], outdir: str | Path, basename: str,
+                           title: str = "回料房 · 坯边回炉与料桶核定",
+                           subtitle: str = "") -> Dict[str, Path]:
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    vb = result.get("blended_bucket", {})
+    produced = vb.get("produced")
+    html_path = outdir / f"{basename}.html"
+    html_path.write_text(
+        RECLAIM_HTML.substitute(
+            title=_esc(title), subtitle=_esc(subtitle), css=CSS,
+            process=_esc(result.get("process")),
+            bucket_class="ready" if produced else "blocked",
+            bucket_text="已产出料桶，可供下一炉" if produced else "未产出料桶",
+            general_mm3=_esc(vb.get("general_volume_mm3")),
+            pure_mm3=_esc(vb.get("pure_volume_mm3")),
+            next_kiln=_esc(vb.get("next_kiln_volume_mm3")),
+            reclaimable=_esc(result.get("reclaimable_mm3")),
+            washer_note=_esc(result.get("washer_note")),
+            bags_html=_reclaim_bags_html(result.get("bags", [])),
+            held_html=_reclaim_held_html(result.get("held_verdicts", [])),
+        ),
+        encoding="utf-8",
+    )
+    return {"html": html_path}
+
+
 def write_artifact(plan: Dict[str, Any], outdir: str | Path, basename: str,
                     title: str = "", subtitle: str = "") -> Dict[str, Path]:
     outdir = Path(outdir)

@@ -1,0 +1,271 @@
+{
+  "order_id": "ORD-NORMAL",
+  "order_status": "ready",
+  "product_usage_mm3": 56800.0,
+  "product_blocks": [
+    {
+      "layer_id": "L-BASE",
+      "block_id": "BASE-BODY",
+      "type": "body",
+      "rect": [
+        0,
+        0,
+        8,
+        6
+      ],
+      "retained_in_product": true
+    },
+    {
+      "layer_id": "L-BASE",
+      "block_id": "BASE-FLANGE",
+      "type": "flange",
+      "rect": [
+        2,
+        0,
+        2,
+        1
+      ],
+      "retained_in_product": true
+    },
+    {
+      "layer_id": "L-TOP",
+      "block_id": "TOP-FIELD",
+      "type": "surface_field",
+      "rect": [
+        0,
+        0,
+        8,
+        6
+      ],
+      "retained_in_product": true
+    },
+    {
+      "layer_id": "L-TOP",
+      "block_id": "TOP-NOTCH",
+      "type": "notch",
+      "rect": [
+        2,
+        0,
+        2,
+        1
+      ],
+      "retained_in_product": false
+    }
+  ],
+  "actual_offcut_mm3": 800.0,
+  "actual_offcut_cells": [
+    {
+      "order_id": "ORD-NORMAL",
+      "drawing_id": "D-TOP-LEGAL",
+      "layer_id": "L-TOP",
+      "cells": [
+        [
+          2,
+          0
+        ],
+        [
+          3,
+          0
+        ]
+      ],
+      "thickness_mm": 4.0,
+      "volume_mm3": 800.0
+    }
+  ],
+  "reclaimable": [
+    {
+      "bag_id": "BAG-TOPNOTCH-LEGAL",
+      "from_drawing_id": "D-TOP-LEGAL",
+      "signature_receipt_ok": true,
+      "signature_receipt": {
+        "drawing_id": "D-TOP-LEGAL",
+        "name": "面层图样",
+        "version": "TOP-N-origin-2",
+        "summary_ok": true,
+        "received": true,
+        "original_ok": true,
+        "original_sha256": "c6494ba5c0a0cb667c29115b5c9c013b2fee6123fbc54584d326d6ad9bd264c9"
+      },
+      "from_this_order": true,
+      "usage_scope": "general",
+      "volume_mm3": 800.0
+    }
+  ],
+  "reclaimable_mm3": 800.0,
+  "usage_restricted": [
+    {
+      "bag_id": "BAG-STANDALONE-01",
+      "from_drawing_id": "D-STANDALONE-01",
+      "signature_receipt_ok": false,
+      "signature_receipt": {
+        "drawing_id": "D-STANDALONE-01",
+        "name": "独立配图画样",
+        "version": "IND-01-summary-only",
+        "summary_ok": true,
+        "received": false,
+        "original_ok": false
+      },
+      "from_this_order": false,
+      "usage_scope": "replica_only",
+      "volume_mm3": 800.0,
+      "restriction": "独立图样专供复制品，不能混通用泥"
+    }
+  ],
+  "usage_restricted_mm3": 800.0,
+  "wash_blocked": [
+    {
+      "bag_id": "BAG-LATE-REV",
+      "from_drawing_id": "D-TOP-LEGAL",
+      "signature_receipt_ok": true,
+      "signature_receipt": {
+        "drawing_id": "D-TOP-LEGAL",
+        "name": "面层图样",
+        "version": "TOP-N-origin-2",
+        "summary_ok": true,
+        "received": true,
+        "original_ok": true,
+        "original_sha256": "c6494ba5c0a0cb667c29115b5c9c013b2fee6123fbc54584d326d6ad9bd264c9"
+      },
+      "from_this_order": true,
+      "usage_scope": "general",
+      "volume_mm3": 800.0,
+      "restriction": "清洗程度不足：仅粗除杂，未清洗，不得回用（需复洗后才能回用）"
+    }
+  ],
+  "wash_blocked_mm3": 800.0,
+  "reclaim_ledger": {
+    "process": "wash_reclaim_blend",
+    "kiln": "KILN-NEXT-01",
+    "washer_ready": true,
+    "washer_note": "待处置袋含未清洗料；仅一台清洗器，须逐袋复洗后才能再投桶",
+    "bags": [
+      {
+        "bag_id": "BAG-TOPNOTCH-LEGAL",
+        "from_drawing_id": "D-TOP-LEGAL",
+        "usage_scope": "general",
+        "source_ok": true,
+        "source_note": "可与通用泥混回",
+        "source_unreceived": false,
+        "wash_state": "cleaned",
+        "wash_ok": true,
+        "needs_wash": false,
+        "capacity_ok": true,
+        "volume_mm3": 800.0,
+        "must_keep": true,
+        "continue_supply_to": null,
+        "bucket_route": "KILN-NEXT-01-GENERAL-BATCH",
+        "hold_reasons": []
+      },
+      {
+        "bag_id": "BAG-STANDALONE-01",
+        "from_drawing_id": "D-STANDALONE-01",
+        "usage_scope": "replica_only",
+        "source_ok": true,
+        "source_note": "仅限复制品料（不得混通用泥）",
+        "source_unreceived": true,
+        "wash_state": "cleaned",
+        "wash_ok": true,
+        "needs_wash": false,
+        "capacity_ok": true,
+        "volume_mm3": 800.0,
+        "must_keep": true,
+        "continue_supply_to": "BUCKET-REPLICA-MORNING",
+        "bucket_route": "BUCKET-REPLICA-MORNING",
+        "hold_reasons": []
+      },
+      {
+        "bag_id": "BAG-LATE-REV",
+        "from_drawing_id": "D-TOP-LEGAL",
+        "usage_scope": "general",
+        "source_ok": true,
+        "source_note": "可与通用泥混回",
+        "source_unreceived": false,
+        "wash_state": "unwashed",
+        "wash_ok": false,
+        "needs_wash": true,
+        "capacity_ok": true,
+        "volume_mm3": 800.0,
+        "must_keep": false,
+        "continue_supply_to": null,
+        "bucket_route": null,
+        "hold_reasons": [
+          "清洗程度不足：仅粗除杂，未清洗，不得回用（需复洗后才能回用）"
+        ]
+      }
+    ],
+    "bucket_verdicts": [
+      {
+        "bag_id": "BAG-TOPNOTCH-LEGAL",
+        "from_drawing_id": "D-TOP-LEGAL",
+        "usage_scope": "general",
+        "source_ok": true,
+        "source_note": "可与通用泥混回",
+        "source_unreceived": false,
+        "wash_state": "cleaned",
+        "wash_ok": true,
+        "needs_wash": false,
+        "capacity_ok": true,
+        "volume_mm3": 800.0,
+        "must_keep": true,
+        "continue_supply_to": null,
+        "bucket_route": "KILN-NEXT-01-GENERAL-BATCH",
+        "hold_reasons": []
+      },
+      {
+        "bag_id": "BAG-STANDALONE-01",
+        "from_drawing_id": "D-STANDALONE-01",
+        "usage_scope": "replica_only",
+        "source_ok": true,
+        "source_note": "仅限复制品料（不得混通用泥）",
+        "source_unreceived": true,
+        "wash_state": "cleaned",
+        "wash_ok": true,
+        "needs_wash": false,
+        "capacity_ok": true,
+        "volume_mm3": 800.0,
+        "must_keep": true,
+        "continue_supply_to": "BUCKET-REPLICA-MORNING",
+        "bucket_route": "BUCKET-REPLICA-MORNING",
+        "hold_reasons": []
+      }
+    ],
+    "held_verdicts": [
+      {
+        "bag_id": "BAG-LATE-REV",
+        "from_drawing_id": "D-TOP-LEGAL",
+        "usage_scope": "general",
+        "source_ok": true,
+        "source_note": "可与通用泥混回",
+        "source_unreceived": false,
+        "wash_state": "unwashed",
+        "wash_ok": false,
+        "needs_wash": true,
+        "capacity_ok": true,
+        "volume_mm3": 800.0,
+        "must_keep": false,
+        "continue_supply_to": null,
+        "bucket_route": null,
+        "hold_reasons": [
+          "清洗程度不足：仅粗除杂，未清洗，不得回用（需复洗后才能回用）"
+        ]
+      }
+    ],
+    "blended_bucket": {
+      "produced": true,
+      "general_volume_mm3": 800.0,
+      "pure_volume_mm3": 800.0,
+      "within_kiln_capacity": true,
+      "within_pure_bucket": true,
+      "next_kiln_volume_mm3": 800.0
+    },
+    "approved_pure_bucket": {
+      "bucket_id": "BUCKET-REPLICA-MORNING",
+      "usage_scope": "replica_only",
+      "volume_mm3": 5000,
+      "approved": true,
+      "must_continue_supply": true,
+      "note": "午前批准给复制品的纯料桶；须持续供料，不能混入通用泥。"
+    },
+    "reclaimable_mm3": 1600.0
+  }
+}
